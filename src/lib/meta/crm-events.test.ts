@@ -6,18 +6,44 @@ import {
   crmEventIsSendable,
   isMetaLeadId,
   metaCrmRequest,
+  metaLeadIdsFromNote,
+  normalizeMetaLeadId,
   parseCapiConfigInput,
   parseFunnelRole,
 } from './crm-events';
 
-describe('isMetaLeadId', () => {
-  it('accepts the numeric id Meta puts on the sheet', () => {
+describe('normalizeMetaLeadId', () => {
+  it('keeps a plain numeric lead id', () => {
+    expect(normalizeMetaLeadId('12500676705')).toBe('12500676705');
     expect(isMetaLeadId('12500676705')).toBe(true);
   });
 
-  it('rejects a fingerprint we invented for rows without an id', () => {
+  it('strips the l: prefix the Meta sheet writes', () => {
+    expect(normalizeMetaLeadId('l:2193336934589495')).toBe('2193336934589495');
+    expect(normalizeMetaLeadId('L:2193336934589495')).toBe('2193336934589495');
+    expect(isMetaLeadId('l:2193336934589495')).toBe(true);
+  });
+
+  it('rejects fingerprints and short values', () => {
+    expect(normalizeMetaLeadId('row:+51987654321|2026-10-26|Lucero')).toBeNull();
     expect(isMetaLeadId('row:+51987654321|2026-10-26|Lucero')).toBe(false);
+    expect(normalizeMetaLeadId('l:123')).toBeNull();
+    expect(normalizeMetaLeadId('')).toBeNull();
     expect(isMetaLeadId('')).toBe(false);
+  });
+});
+
+describe('metaLeadIdsFromNote', () => {
+  it('reads the id from a contact note, with or without the prefix', () => {
+    expect(metaLeadIdsFromNote('Lead de formulario\nID Meta: l:2193336934589495')).toEqual([
+      '2193336934589495',
+    ]);
+    expect(metaLeadIdsFromNote('ID Meta: 12500676705')).toEqual(['12500676705']);
+  });
+
+  it('ignores a note that has no lead id', () => {
+    expect(metaLeadIdsFromNote('ID Meta: row:+51987654321|2026-10-26|Lucero')).toEqual([]);
+    expect(metaLeadIdsFromNote('sin id')).toEqual([]);
   });
 });
 
@@ -38,6 +64,18 @@ describe('buildCrmEvent', () => {
     });
     expect(event.event_name).toBe('Cita agendada');
     expect(event.event_time).toBe(1795705200);
+  });
+
+  it('sends the digits Meta can match when the sheet id had an l: prefix', () => {
+    const leadId = normalizeMetaLeadId('l:2193336934589495');
+    const event = buildCrmEvent({
+      eventName: 'Calificado',
+      eventTime: new Date('2026-11-30T16:00:00.000Z'),
+      leadId: leadId ?? '',
+      eventId: `${leadId}:stage`,
+      leadEventSource: 'wacrm',
+    });
+    expect(event.user_data.lead_id).toBe(2193336934589495);
   });
 });
 

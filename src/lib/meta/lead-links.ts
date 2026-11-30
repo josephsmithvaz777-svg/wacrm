@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { isMetaLeadId } from './crm-events';
+import { metaLeadIdsFromNote, normalizeMetaLeadId } from './crm-events';
 
 const BACKFILL_WINDOW_MS = 6 * 24 * 60 * 60 * 1000;
 
@@ -8,11 +8,12 @@ export async function rememberMetaLead(
   db: SupabaseClient,
   args: { accountId: string; contactId: string; externalId: string },
 ): Promise<void> {
-  if (!isMetaLeadId(args.externalId)) return;
+  const metaLeadId = normalizeMetaLeadId(args.externalId);
+  if (!metaLeadId) return;
   const { error } = await db.from('meta_lead_links').insert({
     account_id: args.accountId,
     contact_id: args.contactId,
-    meta_lead_id: args.externalId,
+    meta_lead_id: metaLeadId,
   });
   if (error && error.code !== '23505') {
     console.warn('[meta] lead link failed:', error);
@@ -41,8 +42,8 @@ export async function enqueueCrmEventForContact(
   }
   let inserted = 0;
   for (const row of data ?? []) {
-    const leadId = row.meta_lead_id as string;
-    if (!isMetaLeadId(leadId)) continue;
+    const leadId = normalizeMetaLeadId(row.meta_lead_id as string);
+    if (!leadId) continue;
     const ok = await insertCrmEvent(db, {
       accountId: args.accountId,
       contactId: args.contactId,
@@ -89,6 +90,11 @@ async function insertCrmEvent(
  * the current stage when that deal moved in the last 6 days. Older
  * history is linked only: Meta rejects events older than 7 days, and
  * the next real stage change will send on its own.
+ *
+ * Sheet ids may be `l:<digits>`. We store the digits. Contacts the
+ * import cannot link fall back to `ID Meta:` in their notes.
+ * `google_sheet_lead_imports.external_id` is left as imported, so
+ * dedup keeps working.
  */
 export async function backfillMetaLeads(
   db: SupabaseClient,
@@ -107,17 +113,22 @@ export async function backfillMetaLeads(
 
   const links: { account_id: string; contact_id: string; meta_lead_id: string }[] = [];
   const seen = new Set<string>();
+  const linkedContacts = new Set<string>();
   for (const row of imports ?? []) {
-    const externalId = row.external_id as string;
     const contactId = row.contact_id as string | null;
-    if (!contactId || !isMetaLeadId(externalId) || seen.has(externalId)) continue;
-    seen.add(externalId);
+    const metaLeadId = normalizeMetaLeadId(row.external_id as string);
+    if (!contactId || !metaLeadId || seen.has(metaLeadId)) continue;
+    seen.add(metaLeadId);
+    linkedContacts.add(contactId);
     links.push({
       account_id: accountId,
       contact_id: contactId,
-      meta_lead_id: externalId,
+      meta_lead_id: metaLeadId,
     });
   }
+
+  const fromNotes = await leadLinksFromNotes(db, accountId, seen, linkedContacts);
+  links.push(...fromNotes);
 
   for (let i = 0; i < links.length; i += 200) {
     const chunk = links.slice(i, i + 200);
@@ -172,4 +183,64 @@ export async function backfillMetaLeads(
   }
 
   return { linked: links.length, enqueued };
+}
+
+async function leadLinksFromNotes(
+  db: SupabaseClient,
+  accountId: string,
+  seenLeadIds: Set<string>,
+  linkedContacts: Set<string>,
+): Promise<{ account_id: string; contact_id: string; meta_lead_id: string }[]> {
+  const { data: existing, error: existingError } = await db
+    .from('meta_lead_links')
+    .select('contact_id, meta_lead_id')
+    .eq('account_id', accountId)
+    .limit(5000);
+  if (existingError) {
+    console.warn('[meta] existing links failed:', existingError);
+  }
+  for (const row of existing ?? []) {
+    const contactId = row.contact_id as string | null;
+    if (contactId) linkedContacts.add(contactId);
+    const stored = normalizeMetaLeadId(row.meta_lead_id as string);
+    if (stored) seenLeadIds.add(stored);
+  }
+
+  const { data: notes, error } = await db
+    .from('contact_notes')
+    .select('contact_id, note_text')
+    .eq('account_id', accountId)
+    .ilike('note_text', '%ID Meta:%')
+    .limit(5000);
+  if (error) {
+    console.warn('[meta] note backfill failed:', error);
+    return [];
+  }
+
+  const idsByContact = new Map<string, string[]>();
+  for (const note of notes ?? []) {
+    const contactId = note.contact_id as string | null;
+    if (!contactId || linkedContacts.has(contactId)) continue;
+    const found = metaLeadIdsFromNote(String(note.note_text ?? ''));
+    if (found.length === 0) continue;
+    const list = idsByContact.get(contactId) ?? [];
+    for (const id of found) {
+      if (!list.includes(id)) list.push(id);
+    }
+    idsByContact.set(contactId, list);
+  }
+
+  const links: { account_id: string; contact_id: string; meta_lead_id: string }[] = [];
+  for (const [contactId, ids] of idsByContact) {
+    for (const metaLeadId of ids) {
+      if (seenLeadIds.has(metaLeadId)) continue;
+      seenLeadIds.add(metaLeadId);
+      links.push({
+        account_id: accountId,
+        contact_id: contactId,
+        meta_lead_id: metaLeadId,
+      });
+    }
+  }
+  return links;
 }

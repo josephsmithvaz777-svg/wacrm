@@ -46,9 +46,30 @@ export function metaLeadIdValue(leadId: string): string | number {
   return leadId;
 }
 
-/** Meta Instant Form lead ids are long digit strings. Sheet fingerprints are not. */
+/**
+ * Meta Lead Ads sheets store the lead id as plain digits or with an `l:`
+ * prefix (`l:2193336934589495`). The Conversions API matches the digits
+ * only. Fingerprints we invent for rows without an id (`row:…`) are not ids.
+ */
+export function normalizeMetaLeadId(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(/^(?:l:\s*)?(\d{10,20})$/i);
+  return match?.[1] ?? null;
+}
+
 export function isMetaLeadId(value: string | null | undefined): boolean {
-  return typeof value === 'string' && /^\d{10,20}$/.test(value);
+  return normalizeMetaLeadId(value) !== null;
+}
+
+/** Lead ids written into contact notes as `ID Meta: l:123…` or `ID Meta: 123…`. */
+export function metaLeadIdsFromNote(note: string): string[] {
+  const ids: string[] = [];
+  const pattern = /ID Meta:\s*(?:l:\s*)?(\d{10,20})\b/gi;
+  for (const match of note.matchAll(pattern)) {
+    const id = match[1];
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }
 
 export function parseFunnelRole(value: unknown): FunnelRole | null {
