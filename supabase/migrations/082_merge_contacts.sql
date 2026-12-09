@@ -99,7 +99,6 @@ BEGIN
     SET contact_id = p_primary_id
     WHERE contact_id = p_secondary_id
       AND account_id = v_account_id
-    ON CONFLICT (account_id, meta_lead_id) DO NOTHING
     RETURNING 1
   )
   SELECT COUNT(*) INTO v_moved_lead_links FROM moved;
@@ -274,8 +273,11 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.merge_contacts(UUID, UUID) IS
-  'Merge secondary contact into primary: moves all FK references, preserves Meta lead links, queues backfill CRM events, then deletes secondary. Caller must be agent+ on the contact's account. Both contacts must belong to the same account.';
+  'Merge secondary contact into primary: moves all FK references, preserves Meta lead links, queues backfill CRM events, then deletes secondary. Caller must be agent+ on the contacts account. Both contacts must belong to the same account.';
 
 -- Grant execute to authenticated users (RLS enforced inside function)
 REVOKE ALL ON FUNCTION public.merge_contacts(UUID, UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.merge_contacts(UUID, UUID) TO authenticated, service_role;
+
+-- Default Supabase privileges grant EXECUTE to anon; remove it.
+REVOKE EXECUTE ON FUNCTION public.merge_contacts(UUID, UUID) FROM anon;
