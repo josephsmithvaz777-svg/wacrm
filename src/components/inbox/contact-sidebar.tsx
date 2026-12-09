@@ -11,6 +11,7 @@ import {
 } from "@/lib/whatsapp/phone-utils";
 import { DealForm } from "@/components/pipelines/deal-form";
 import { LeadTasksPanel } from "@/components/inbox/lead-tasks-panel";
+import { MergeContactDialog } from "@/components/inbox/merge-contact-dialog";
 import { useCan } from "@/hooks/use-can";
 import { contactIdentityLabel, contactDisplayName, isWhatsAppGroupContact } from "@/lib/whatsapp/contact-identity";
 import type {
@@ -35,10 +36,12 @@ import {
   Loader2,
   GitBranch,
   Users,
+  GitMerge,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Badge } from "@/components/ui/badge";
 import {
   Popover,
   PopoverContent,
@@ -94,6 +97,7 @@ export function ContactSidebar({
   const [newTagColor, setNewTagColor] = useState(TAG_PRESET_COLORS[3]);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [updatingStageId, setUpdatingStageId] = useState<string | null>(null);
+  const [hasMetaLead, setHasMetaLead] = useState(false);
 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -106,13 +110,14 @@ export function ContactSidebar({
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [dealFormPipelineId, setDealFormPipelineId] = useState("");
   const [dealFormStageId, setDealFormStageId] = useState("");
+  const [mergeDialogOpen, setMergeDialogOpen] = useState(false);
 
   const fetchContactData = useCallback(async () => {
     if (!contact) return;
 
     const supabase = createClient();
 
-    const [dealsRes, notesRes, tagsRes, allTagsRes, pipelinesRes, stagesRes] =
+    const [dealsRes, notesRes, tagsRes, allTagsRes, pipelinesRes, stagesRes, metaLeadRes] =
       await Promise.all([
         supabase
           .from("deals")
@@ -134,6 +139,12 @@ export function ContactSidebar({
           .from("pipeline_stages")
           .select("*")
           .order("position", { ascending: true }),
+        accountId ? supabase
+          .from("meta_lead_links")
+          .select("id")
+          .eq("contact_id", contact.id)
+          .eq("account_id", accountId)
+          .limit(1) : Promise.resolve({ data: null, error: null }),
       ]);
 
     if (dealsRes.data) setDeals(dealsRes.data as Deal[]);
@@ -156,7 +167,8 @@ export function ContactSidebar({
       }
       setStagesByPipeline(byPipeline);
     }
-  }, [contact]);
+    setHasMetaLead((metaLeadRes.data?.length ?? 0) > 0);
+  }, [contact, accountId]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -485,6 +497,14 @@ export function ContactSidebar({
     setDealFormOpen(true);
   }, []);
 
+  const handleMergeComplete = useCallback(
+    (primaryId: string) => {
+      void fetchContactData();
+      onContactUpdated?.(contact!);
+    },
+    [contact, fetchContactData, onContactUpdated]
+  );
+
   if (!contact) {
     return (
       <div className="flex h-full w-70 items-center justify-center border-l border-border bg-card">
@@ -509,25 +529,38 @@ export function ContactSidebar({
         <div className="p-4">
           {/* Contact Info */}
           <div className="flex flex-col items-center text-center">
-            <div
-              className={cn(
-                "flex h-16 w-16 items-center justify-center bg-muted text-lg font-semibold text-foreground",
-                isGroup ? "rounded-xl" : "rounded-full",
-              )}
-            >
-              {contact.avatar_url ? (
-                <img
-                  src={contact.avatar_url}
-                  alt={displayName}
-                  className={cn(
-                    "h-16 w-16 object-cover",
-                    isGroup ? "rounded-xl" : "rounded-full",
-                  )}
-                />
-              ) : isGroup ? (
-                <Users className="h-7 w-7 text-muted-foreground" />
-              ) : (
-                initials
+            <div className="relative">
+              <div
+                className={cn(
+                  "flex h-16 w-16 items-center justify-center bg-muted text-lg font-semibold text-foreground",
+                  isGroup ? "rounded-xl" : "rounded-full",
+                )}
+              >
+                {contact.avatar_url ? (
+                  <img
+                    src={contact.avatar_url}
+                    alt={displayName}
+                    className={cn(
+                      "h-16 w-16 object-cover",
+                      isGroup ? "rounded-xl" : "rounded-full",
+                    )}
+                  />
+                ) : isGroup ? (
+                  <Users className="h-7 w-7 text-muted-foreground" />
+                ) : (
+                  initials
+                )}
+              </div>
+              {canEdit && !isGroup && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="absolute -bottom-1 -right-1 h-7 w-7 rounded-full border-2 border-card p-0"
+                  onClick={() => setMergeDialogOpen(true)}
+                  title={tSidebar("mergeContact")}
+                >
+                  <GitMerge className="h-3.5 w-3.5" />
+                </Button>
               )}
             </div>
 
@@ -580,22 +613,29 @@ export function ContactSidebar({
                 </Button>
               </div>
             ) : (
-              <div className="mt-3 flex max-w-full items-center justify-center gap-1">
-                <h3 className="truncate text-sm font-semibold text-foreground">
-                  {displayName}
-                </h3>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    setNameDraft(contact.name ?? "");
-                    setEditingName(true);
-                  }}
-                  aria-label={tSidebar("editName")}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
+              <div className="mt-3 flex max-w-full flex-col items-center justify-center gap-1">
+                <div className="flex items-center gap-1">
+                  <h3 className="truncate text-sm font-semibold text-foreground">
+                    {displayName}
+                  </h3>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      setNameDraft(contact.name ?? "");
+                      setEditingName(true);
+                    }}
+                    aria-label={tSidebar("editName")}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                {hasMetaLead && (
+                  <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+                    Meta Lead
+                  </span>
+                )}
               </div>
             )}
 
@@ -1009,6 +1049,13 @@ export function ContactSidebar({
           }}
         />
       ) : null}
+
+      <MergeContactDialog
+        open={mergeDialogOpen}
+        onOpenChange={setMergeDialogOpen}
+        currentContact={contact}
+        onMergeComplete={handleMergeComplete}
+      />
     </div>
   );
 }
