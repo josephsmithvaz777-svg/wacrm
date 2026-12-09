@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           error: "Invalid input",
-          details: parsed.error.errors,
+          details: parsed.error.issues,
         },
         { status: 400 }
       );
