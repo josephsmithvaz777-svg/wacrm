@@ -492,7 +492,8 @@
       "stage": "Etapa del embudo",
       "toastStageUpdated": "Etapa actualizada",
       "toastStageUpdateFailed": "No se pudo actualizar la etapa",
-      "toastNoPipeline": "Crea un embudo en Pipelines antes de agregar deals"
+      "toastNoPipeline": "Crea un embudo en Pipelines antes de agregar deals",
+      "mergeContact": "Unir contacto duplicado"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
