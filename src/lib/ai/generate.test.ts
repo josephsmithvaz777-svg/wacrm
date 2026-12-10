@@ -44,6 +44,7 @@ describe('parseGeneration', () => {
     expect(parseGeneration('Hello there')).toEqual({
       text: 'Hello there',
       handoff: false,
+      stepDone: false,
       mediaAssetId: null,
       usage: null,
     })
@@ -53,12 +54,14 @@ describe('parseGeneration', () => {
     expect(parseGeneration('[[HANDOFF]]')).toEqual({
       text: '',
       handoff: true,
+      stepDone: false,
       mediaAssetId: null,
       usage: null,
     })
     expect(parseGeneration('Let me get a human [[HANDOFF]]')).toEqual({
       text: 'Let me get a human',
       handoff: true,
+      stepDone: false,
       mediaAssetId: null,
       usage: null,
     })
@@ -69,6 +72,7 @@ describe('parseGeneration', () => {
     expect(parseGeneration('Hi', usage)).toEqual({
       text: 'Hi',
       handoff: false,
+      stepDone: false,
       mediaAssetId: null,
       usage,
     })
@@ -79,7 +83,28 @@ describe('parseGeneration', () => {
     expect(parseGeneration(`Aquí va el flyer [[SEND_MEDIA:${id}]]`)).toEqual({
       text: 'Aquí va el flyer',
       handoff: false,
+      stepDone: false,
       mediaAssetId: id,
+      usage: null,
+    })
+  })
+
+  it('strips the sales step marker and keeps the customer text', () => {
+    expect(parseGeneration('¿Para vivir o como inversión? [[STEP_DONE]]')).toEqual({
+      text: '¿Para vivir o como inversión?',
+      handoff: false,
+      stepDone: true,
+      mediaAssetId: null,
+      usage: null,
+    })
+  })
+
+  it('lets handoff win over a step marker', () => {
+    expect(parseGeneration('[[STEP_DONE]] [[HANDOFF]]')).toEqual({
+      text: '',
+      handoff: true,
+      stepDone: false,
+      mediaAssetId: null,
       usage: null,
     })
   })
@@ -90,6 +115,7 @@ describe('parseGeneration', () => {
     ).toEqual({
       text: '',
       handoff: true,
+      stepDone: false,
       mediaAssetId: null,
       usage: null,
     })
@@ -115,6 +141,7 @@ describe('generateReply — OpenAI', () => {
     expect(res).toEqual({
       text: 'Sure — happy to help!',
       handoff: false,
+      stepDone: false,
       mediaAssetId: null,
       usage: { promptTokens: 42, completionTokens: 8, totalTokens: 50 },
     })
@@ -175,6 +202,7 @@ describe('generateReply — Anthropic', () => {
     expect(res).toEqual({
       text: 'Hi there!',
       handoff: false,
+      stepDone: false,
       mediaAssetId: null,
       usage: { promptTokens: 30, completionTokens: 6, totalTokens: 36 },
     })
@@ -240,6 +268,7 @@ describe('generateReply — DeepSeek', () => {
     expect(res).toEqual({
       text: 'Claro, te ayudo.',
       handoff: false,
+      stepDone: false,
       mediaAssetId: null,
       usage: { promptTokens: 20, completionTokens: 6, totalTokens: 26 },
     })

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   generateReply: vi.fn(),
   engineSendText: vi.fn(),
   listAiMediaAssets: vi.fn(),
+  loadActiveAgent: vi.fn(async (): Promise<unknown> => null),
   sendMessageToConversation: vi.fn(),
   performAiHandoff: vi.fn(),
   contactBelongsToAccountStaff: vi.fn(async () => false),
@@ -31,6 +32,10 @@ vi.mock('./context', () => ({ buildConversationContext: h.buildConversationConte
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))
 vi.mock('./media-assets', () => ({ listAiMediaAssets: h.listAiMediaAssets }))
+vi.mock('./active-agent', () => ({
+  loadActiveAgent: h.loadActiveAgent,
+  isMissingSalesStepColumn: () => false,
+}))
 vi.mock('@/lib/flows/meta-send', () => ({ engineSendText: h.engineSendText }))
 vi.mock('@/lib/whatsapp/send-message', () => ({
   sendMessageToConversation: h.sendMessageToConversation,
@@ -172,9 +177,11 @@ beforeEach(() => {
   h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'hi' }])
   h.retrieveKnowledge.mockResolvedValue([])
   h.listAiMediaAssets.mockResolvedValue([])
+  h.loadActiveAgent.mockResolvedValue(null)
   h.generateReply.mockResolvedValue({
     text: 'Hello!',
     handoff: false,
+    stepDone: false,
     mediaAssetId: null,
   })
   h.engineSendText.mockResolvedValue({ whatsapp_message_id: 'm1' })
@@ -391,6 +398,98 @@ describe('dispatchInboundToAiReply — media', () => {
         contentText: 'Te envío el flyer',
         senderType: 'bot',
         aiGenerated: true,
+      }),
+    )
+  })
+})
+
+describe('dispatchInboundToAiReply — sales agent', () => {
+  const sales = {
+    id: 'agent-sales',
+    name: 'Agente de ventas',
+    instructions: 'Eres Mely, asistente de Japton.',
+    steps: [
+      {
+        id: 'welcome',
+        name: 'Bienvenida cálida',
+        instructions: 'Saluda y pregunta qué proyecto le interesa.',
+        onComplete: 'next' as const,
+      },
+      {
+        id: 'handoff',
+        name: 'Pasa con el asesor',
+        instructions: 'Pide el nombre y cierra.',
+        onComplete: 'handoff' as const,
+      },
+    ],
+  }
+
+  beforeEach(() => {
+    h.loadActiveAgent.mockResolvedValue(sales)
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 0,
+      ai_agent_id: sales.id,
+      ai_step_index: 0,
+    }
+  })
+
+  it('raises the reply cap and follows the current step', async () => {
+    await dispatchInboundToAiReply(ARGS)
+    const begin = h.state.rpcCalls.find((c) => c.name === 'begin_ai_reply')
+    expect(begin?.args).toEqual({
+      p_conversation_id: 'conv-1',
+      p_max_replies: 4,
+    })
+    const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
+    expect(systemPrompt).toContain('Eres Mely, asistente de Japton.')
+    expect(systemPrompt).toContain('Bienvenida cálida')
+    expect(systemPrompt).toContain('Saluda y pregunta qué proyecto le interesa.')
+    expect(systemPrompt).not.toContain('Pide el nombre y cierra.')
+    expect(h.performAiHandoff).not.toHaveBeenCalled()
+  })
+
+  it('advances to the next step when the model finishes this one', async () => {
+    h.generateReply.mockResolvedValue({
+      text: 'Hola, soy Mely. ¿Qué proyecto te interesa?',
+      handoff: false,
+      stepDone: true,
+      mediaAssetId: null,
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.updatePayload).toEqual({
+      ai_agent_id: sales.id,
+      ai_step_index: 1,
+    })
+    expect(h.performAiHandoff).not.toHaveBeenCalled()
+  })
+
+  it('hands the chat to an advisor when the last step is done', async () => {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 3,
+      ai_agent_id: sales.id,
+      ai_step_index: 1,
+    }
+    h.generateReply.mockResolvedValue({
+      text: 'Un asesor continúa contigo. ¿Qué día te queda bien?',
+      handoff: false,
+      stepDone: true,
+      mediaAssetId: null,
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.updatePayload).toEqual({
+      ai_agent_id: sales.id,
+      ai_step_index: 2,
+    })
+    expect(h.performAiHandoff).toHaveBeenCalled()
+    expect(h.sendMessageToConversation).toHaveBeenCalledWith(
+      expect.anything(),
+      'acct-1',
+      expect.objectContaining({
+        contentText: 'Un asesor continúa contigo. ¿Qué día te queda bien?',
       }),
     )
   })

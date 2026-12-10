@@ -7,10 +7,11 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
 import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
+import { AiAgentsPanel } from '@/components/agents/ai-agents-panel';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
 
-type Tab = 'playground' | 'setup' | 'usage';
+type Tab = 'playground' | 'agents' | 'setup' | 'usage';
 
 export default function AgentsPage() {
   const t = useTranslations('Agents.page');
@@ -58,6 +59,9 @@ export default function AgentsPage() {
             <TabsTrigger value="playground">
               <Sparkles className="mr-1.5 h-4 w-4" /> {t('tabPlayground')}
             </TabsTrigger>
+            <TabsTrigger value="agents">
+              <Bot className="mr-1.5 h-4 w-4" /> {t('tabAgents')}
+            </TabsTrigger>
             <TabsTrigger value="setup">
               <Settings2 className="mr-1.5 h-4 w-4" /> {t('tabSetup')}
             </TabsTrigger>
@@ -70,6 +74,10 @@ export default function AgentsPage() {
 
           <TabsContent value="playground" className="mt-4">
             <AiPlayground onGoToSetup={() => setTab('setup')} />
+          </TabsContent>
+
+          <TabsContent value="agents" className="mt-4">
+            <AiAgentsPanel />
           </TabsContent>
 
           <TabsContent value="setup" className="mt-4">

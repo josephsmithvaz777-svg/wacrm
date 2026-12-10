@@ -68,6 +68,8 @@ export interface GenerateResult {
   text: string
   /** True when the model asked to hand off to a human (auto-reply mode). */
   handoff: boolean
+  /** True when a sales-script step's goal was met. Ignored for the assistant. */
+  stepDone: boolean
   /** Catalog asset the model asked to attach, or null. */
   mediaAssetId: string | null
   /** Provider token usage for this call, or null when unavailable. */

@@ -7,6 +7,7 @@ import {
 } from './types'
 import {
   HANDOFF_SENTINEL,
+  STEP_DONE_SENTINEL,
   aiRequestTimeoutMs,
   parseSendMediaId,
   stripSendMediaMarkers,
@@ -72,7 +73,10 @@ export function parseGeneration(
   usage: AiUsage | null = null,
 ): GenerateResult {
   const handoff = raw.includes(HANDOFF_SENTINEL)
+  const stepDone = !handoff && raw.includes(STEP_DONE_SENTINEL)
   const mediaAssetId = handoff ? null : parseSendMediaId(raw)
-  const text = stripSendMediaMarkers(raw.split(HANDOFF_SENTINEL).join('')).trim()
-  return { text, handoff, mediaAssetId, usage }
+  const text = stripSendMediaMarkers(
+    raw.split(HANDOFF_SENTINEL).join('').split(STEP_DONE_SENTINEL).join(''),
+  ).trim()
+  return { text, handoff, stepDone, mediaAssetId, usage }
 }

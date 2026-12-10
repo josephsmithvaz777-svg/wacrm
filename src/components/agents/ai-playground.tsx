@@ -12,6 +12,8 @@ interface Turn {
   content: string;
   /** assistant-only: the agent signalled a human handoff on this turn. */
   handoff?: boolean;
+  /** assistant-only: the sales script ended on this turn. */
+  journeyDone?: boolean;
   /** assistant-only: catalog file the bot would attach. */
   media?: { title: string; kind: string } | null;
 }
@@ -32,6 +34,8 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [stepName, setStepName] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -52,7 +56,8 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
         headers: { 'Content-Type': 'application/json' },
         // Send only role+content — the server ignores anything else.
         body: JSON.stringify({
-          messages: next.map((t) => ({ role: t.role, content: t.content })),
+          messages: next.map((turn) => ({ role: turn.role, content: turn.content })),
+          step_index: stepIndex,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -76,6 +81,7 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
               ? data.reply
               : '',
           handoff: Boolean(data.handoff),
+          journeyDone: Boolean(data.journey_done),
           media:
             data.media &&
             typeof data.media.title === 'string' &&
@@ -84,6 +90,12 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
               : null,
         },
       ]);
+      if (typeof data.step_name === 'string' && data.step_name) {
+        setStepName(data.step_name);
+      }
+      if (typeof data.next_step_index === 'number') {
+        setStepIndex(data.next_step_index);
+      }
     } catch {
       toast.error(t('networkError'));
       setTurns(turns);
@@ -108,13 +120,19 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
           <Bot className="h-4 w-4 text-primary" />
           <span className="text-sm font-medium text-foreground">{t('title')}</span>
           <span className="text-xs text-muted-foreground">
-            {t('subtitle')}
+            {stepName
+              ? t('stepLabel', { name: stepName })
+              : t('subtitle')}
           </span>
         </div>
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => setTurns([])}
+          onClick={() => {
+            setTurns([]);
+            setStepIndex(0);
+            setStepName(null);
+          }}
           disabled={turns.length === 0 || sending}
           className="text-muted-foreground"
         >
@@ -177,7 +195,17 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
                   })}
                 </p>
               )}
-              {turn.role === 'assistant' && turn.handoff && (
+              {turn.role === 'assistant' && turn.journeyDone && (
+                <p
+                  className={cn(
+                    'text-xs text-emerald-400',
+                    turn.content && 'mt-1.5 border-t border-border/50 pt-1.5',
+                  )}
+                >
+                  {t('journeyDone')}
+                </p>
+              )}
+              {turn.role === 'assistant' && turn.handoff && !turn.journeyDone && (
                 <p
                   className={cn(
                     'flex items-center gap-1 text-xs text-amber-500',

@@ -9,6 +9,8 @@ import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { latestUserMessage } from '@/lib/ai/query'
 import { logAiUsage } from '@/lib/ai/usage'
 import { listAiMediaAssets } from '@/lib/ai/media-assets'
+import { loadActiveAgent } from '@/lib/ai/active-agent'
+import { resolveStepIndex, salesStepContext } from '@/lib/ai/sales-agent'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { AiError } from '@/lib/ai/types'
 
@@ -102,12 +104,31 @@ export async function POST(request: Request) {
       latestUserMessage(messages),
     )
     const mediaAssets = await listAiMediaAssets(supabase, accountId)
+    const salesAgent = await loadActiveAgent(supabase, accountId)
+    let salesStep = null
+    if (salesAgent) {
+      const { data: stepRow } = await supabase
+        .from('conversations')
+        .select('ai_agent_id, ai_step_index')
+        .eq('id', conversationId)
+        .maybeSingle()
+      const stepIndex = resolveStepIndex(
+        salesAgent.id,
+        (stepRow?.ai_agent_id as string | null) ?? null,
+        stepRow?.ai_step_index as number | null,
+        salesAgent.steps.length,
+      )
+      salesStep = salesStepContext(salesAgent, stepIndex)
+    }
 
     const systemPrompt = buildSystemPrompt({
-      userPrompt: config.systemPrompt,
+      userPrompt: salesAgent
+        ? salesAgent.instructions || config.systemPrompt
+        : config.systemPrompt,
       mode: 'draft',
       knowledge,
       mediaAssets,
+      salesStep,
     })
 
     const { text, usage, mediaAssetId } = await generateReply({

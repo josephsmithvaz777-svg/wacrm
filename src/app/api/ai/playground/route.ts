@@ -7,6 +7,12 @@ import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { latestUserMessage } from '@/lib/ai/query'
 import { listAiMediaAssets } from '@/lib/ai/media-assets'
+import { loadActiveAgent } from '@/lib/ai/active-agent'
+import {
+  clampStepIndex,
+  nextStepAfterDone,
+  salesStepContext,
+} from '@/lib/ai/sales-agent'
 import { AiError, type ChatMessage } from '@/lib/ai/types'
 
 // Keep the tested transcript bounded, mirroring the live context window.
@@ -80,24 +86,39 @@ export async function POST(request: Request) {
       latestUserMessage(messages),
     )
     const mediaAssets = await listAiMediaAssets(supabase, accountId)
+    const salesAgent = await loadActiveAgent(supabase, accountId)
+    const stepIndex = salesAgent
+      ? clampStepIndex(body.step_index, salesAgent.steps.length)
+      : 0
+    const salesStep = salesAgent ? salesStepContext(salesAgent, stepIndex) : null
     const systemPrompt = buildSystemPrompt({
-      userPrompt: config.systemPrompt,
+      userPrompt: salesAgent
+        ? salesAgent.instructions || config.systemPrompt
+        : config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
       mediaAssets,
+      salesStep,
     })
 
-    const { text, handoff, mediaAssetId } = await generateReply({
+    const { text, handoff, stepDone, mediaAssetId } = await generateReply({
       config,
       systemPrompt,
       messages,
     })
+    const outcome =
+      salesAgent && stepDone ? nextStepAfterDone(stepIndex, salesAgent.steps) : null
     const asset = mediaAssetId
       ? mediaAssets.find((a) => a.id === mediaAssetId)
       : undefined
     return NextResponse.json({
       reply: text,
-      handoff,
+      handoff: handoff || Boolean(outcome?.handoff),
+      journey_done: Boolean(outcome?.handoff),
+      next_step_index: outcome
+        ? Math.min(outcome.nextIndex, salesAgent!.steps.length - 1)
+        : stepIndex,
+      step_name: salesStep?.name ?? null,
       media: asset
         ? { title: asset.title, kind: asset.kind }
         : null,

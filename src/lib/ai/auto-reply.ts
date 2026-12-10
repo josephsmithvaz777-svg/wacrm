@@ -17,7 +17,15 @@ import {
   ensureSilenceHandoffLoop,
   scheduleSilenceHandoffCheck,
 } from './silence-handoff'
-import type { AiConfig } from './types'
+import type { AiConfig, ChatMessage } from './types'
+import { loadActiveAgent, isMissingSalesStepColumn } from './active-agent'
+import {
+  nextStepAfterDone,
+  resolveStepIndex,
+  salesReplyCap,
+  salesStepContext,
+  type SalesAgent,
+} from './sales-agent'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -125,6 +133,11 @@ export async function dispatchInboundToAiReply(
       minutes: config.silenceHandoffMinutes,
     })
 
+    const salesAgent = await loadActiveAgent(db, accountId)
+    const replyCap = salesAgent
+      ? salesReplyCap(salesAgent.steps.length, config.autoReplyMaxPerConversation)
+      : config.autoReplyMaxPerConversation
+
     const acctLimit = checkRateLimit(
       `ai-autoreply:${accountId}`,
       RATE_LIMITS.aiAutoReplyAccount,
@@ -140,7 +153,7 @@ export async function dispatchInboundToAiReply(
     // used to each claim a slot and send the same pitch three times.
     const { data: began, error: beginErr } = await db.rpc('begin_ai_reply', {
       p_conversation_id: conversationId,
-      p_max_replies: config.autoReplyMaxPerConversation,
+      p_max_replies: replyCap,
     })
     if (beginErr) {
       console.error('[ai auto-reply] begin_ai_reply failed:', beginErr)
@@ -152,7 +165,7 @@ export async function dispatchInboundToAiReply(
         conversationId,
         contactId,
         alreadyAssigned: (conv.assigned_agent_id as string | null) ?? null,
-        summary: `🤖 AI agent handed off after reaching the ${config.autoReplyMaxPerConversation} auto-reply cap.`,
+        summary: `🤖 AI agent handed off after reaching the ${replyCap} auto-reply cap.`,
         messageText: '',
       })
       return
@@ -168,6 +181,8 @@ export async function dispatchInboundToAiReply(
         contactId,
         assignedAgentId: (conv.assigned_agent_id as string | null) ?? null,
         replyCount: Number(conv.ai_reply_count) || 0,
+        salesAgent,
+        replyCap,
       })
     } finally {
       const { error: finishErr } = await db.rpc('finish_ai_reply', {
@@ -190,6 +205,8 @@ async function runClaimedAutoReply(args: {
   contactId: string
   assignedAgentId: string | null
   replyCount: number
+  salesAgent: SalesAgent | null
+  replyCap: number
 }): Promise<void> {
   const {
     db,
@@ -199,6 +216,8 @@ async function runClaimedAutoReply(args: {
     contactId,
     assignedAgentId,
     replyCount,
+    salesAgent,
+    replyCap,
   } = args
 
   const messages = await buildConversationContext(db, conversationId, {
@@ -216,14 +235,20 @@ async function runClaimedAutoReply(args: {
   const knowledge = mergeKnowledge([style, facts])
   const mediaAssets = await listAiMediaAssets(db, accountId)
 
+  const stepIndex = salesAgent
+    ? await readSalesStepIndex(db, conversationId, salesAgent)
+    : 0
+  const step = salesAgent ? salesStepContext(salesAgent, stepIndex) : null
+
   const systemPrompt = buildSystemPrompt({
-    userPrompt: config.systemPrompt,
+    userPrompt: salesAgent ? salesAgent.instructions || config.systemPrompt : config.systemPrompt,
     mode: 'auto_reply',
     knowledge,
     mediaAssets,
+    salesStep: step,
   })
 
-  const { text, handoff, usage, mediaAssetId } = await generateReply({
+  const { text, handoff, stepDone, usage, mediaAssetId } = await generateReply({
     config,
     systemPrompt,
     messages,
@@ -257,7 +282,7 @@ async function runClaimedAutoReply(args: {
     'claim_ai_reply_slot',
     {
       conversation_id: conversationId,
-      max_replies: config.autoReplyMaxPerConversation,
+      max_replies: replyCap,
     },
   )
   if (claimErr) {
@@ -276,6 +301,29 @@ async function runClaimedAutoReply(args: {
       senderType: 'bot',
       aiGenerated: true,
     })
+
+  const afterSuccessfulSend = async () => {
+    if (salesAgent && stepDone) {
+      const ended = await persistSalesStep({
+        db,
+        salesAgent,
+        conversationId,
+        stepIndex,
+        accountId,
+        contactId,
+        assignedAgentId,
+        messages,
+        replyCount,
+      })
+      if (ended) return
+    }
+    scheduleSilenceHandoffCheck({
+      accountId,
+      conversationId,
+      contactId,
+      minutes: config.silenceHandoffMinutes,
+    })
+  }
 
   const asset = mediaAssetId
     ? mediaAssets.find((a) => a.id === mediaAssetId)
@@ -309,12 +357,7 @@ async function runClaimedAutoReply(args: {
           })
           return
         }
-        scheduleSilenceHandoffCheck({
-          accountId,
-          conversationId,
-          contactId,
-          minutes: config.silenceHandoffMinutes,
-        })
+        await afterSuccessfulSend()
       }
       return
     }
@@ -322,12 +365,7 @@ async function runClaimedAutoReply(args: {
       await waitMs(aiAutoReplyGapMs())
       await sendText(text)
     }
-    scheduleSilenceHandoffCheck({
-      accountId,
-      conversationId,
-      contactId,
-      minutes: config.silenceHandoffMinutes,
-    })
+    await afterSuccessfulSend()
     return
   }
 
@@ -335,12 +373,7 @@ async function runClaimedAutoReply(args: {
 
   try {
     await sendText(text)
-    scheduleSilenceHandoffCheck({
-      accountId,
-      conversationId,
-      contactId,
-      minutes: config.silenceHandoffMinutes,
-    })
+    await afterSuccessfulSend()
   } catch (err) {
     console.error('[ai auto-reply] text send failed:', err)
     await performAiHandoff(db, {
@@ -352,4 +385,70 @@ async function runClaimedAutoReply(args: {
       messageText: latestUserMessage(messages) ?? '',
     })
   }
+}
+
+async function readSalesStepIndex(
+  db: SupabaseClient,
+  conversationId: string,
+  salesAgent: SalesAgent,
+): Promise<number> {
+  const { data, error } = await db
+    .from('conversations')
+    .select('ai_agent_id, ai_step_index')
+    .eq('id', conversationId)
+    .maybeSingle()
+  if (error) {
+    if (!isMissingSalesStepColumn(error)) {
+      console.error('[ai auto-reply] sales step lookup failed:', error)
+    }
+    return 0
+  }
+  return resolveStepIndex(
+    salesAgent.id,
+    (data?.ai_agent_id as string | null) ?? null,
+    data?.ai_step_index as number | null,
+    salesAgent.steps.length,
+  )
+}
+
+/** Advance the script. Returns true when this step ended the journey. */
+async function persistSalesStep(args: {
+  db: SupabaseClient
+  salesAgent: SalesAgent
+  conversationId: string
+  stepIndex: number
+  accountId: string
+  contactId: string
+  assignedAgentId: string | null
+  messages: ChatMessage[]
+  replyCount: number
+}): Promise<boolean> {
+  const { nextIndex, handoff } = nextStepAfterDone(
+    args.stepIndex,
+    args.salesAgent.steps,
+  )
+  const { error } = await args.db
+    .from('conversations')
+    .update({
+      ai_agent_id: args.salesAgent.id,
+      ai_step_index: nextIndex,
+    })
+    .eq('id', args.conversationId)
+  if (error) {
+    console.error('[ai auto-reply] sales step update failed:', error)
+    return false
+  }
+  if (!handoff) return false
+  await performAiHandoff(args.db, {
+    accountId: args.accountId,
+    conversationId: args.conversationId,
+    contactId: args.contactId,
+    alreadyAssigned: args.assignedAgentId,
+    summary: buildHandoffSummary({
+      messages: args.messages,
+      replyCount: args.replyCount + 1,
+    }),
+    messageText: latestUserMessage(args.messages) ?? '',
+  })
+  return true
 }

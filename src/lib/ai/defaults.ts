@@ -23,6 +23,13 @@ export const AI_PROVIDER_DEFAULT_MODEL: Record<AiProvider, string> = {
  */
 export const HANDOFF_SENTINEL = '[[HANDOFF]]'
 
+/**
+ * Sentinel a sales-script agent emits when the current step's goal is
+ * met. Parsed and stripped by `generateReply`. The next customer
+ * message then runs the following step.
+ */
+export const STEP_DONE_SENTINEL = '[[STEP_DONE]]'
+
 /** Model marker to attach one catalog file. Parsed by `parseGeneration`. */
 const SEND_MEDIA_RE =
   /\[\[SEND_MEDIA:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]/gi
@@ -89,8 +96,15 @@ export function buildSystemPrompt(args: {
   knowledge?: string[]
   /** Catalog files the model may attach (id + when-to-send). */
   mediaAssets?: { id: string; title: string; description: string | null; kind: string }[]
+  /** When set, the reply follows this sales-script step and no other. */
+  salesStep?: {
+    index: number
+    count: number
+    name: string
+    instructions: string
+  } | null
 }): string {
-  const { userPrompt, mode, knowledge, mediaAssets } = args
+  const { userPrompt, mode, knowledge, mediaAssets, salesStep } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -114,6 +128,15 @@ export function buildSystemPrompt(args: {
 
   if (userPrompt && userPrompt.trim()) {
     parts.push(`Business context and instructions:\n${userPrompt.trim()}`)
+  }
+
+  if (salesStep && salesStep.instructions.trim()) {
+    parts.push(
+      `Sales script — you are on step ${salesStep.index + 1} of ${salesStep.count}: "${salesStep.name}".`,
+      'Follow only this step. Do not jump ahead, do not recap the whole offer, and do not ask the questions that belong to a later step.',
+      `Step instructions (from the business):\n${salesStep.instructions.trim()}`,
+      `When this step's goal is already met, write the WhatsApp reply for this step and end it with ${STEP_DONE_SENTINEL}. If the goal is not met yet, do not output that marker.`,
+    )
   }
 
   if (mediaAssets && mediaAssets.length > 0) {
