@@ -47,7 +47,12 @@ const PHONE_KEYS = [
 ];
 const EMAIL_KEYS = ['email', 'e-mail', 'correo', 'correo_electronico', 'correo_electrónico'];
 const ID_KEYS = ['id', 'lead_id', 'leadid'];
+// Fallback id columns used only when every ID_KEYS column is empty,
+// e.g. TikTok's native Google Sheets integration writes "TikTok Lead ID"
+// and leaves the mapped "lead_id" column blank.
+const FALLBACK_ID_KEYS = ['tiktok_lead_id'];
 const TIME_KEYS = ['created_time', 'created time', 'fecha', 'created_at', 'created at'];
+const FALLBACK_TIME_KEYS = ['lead_creation_time'];
 const FORM_KEYS = ['form_name', 'form', 'formulario'];
 const CAMPAIGN_KEYS = ['campaign_name', 'campaign', 'campaña', 'campana'];
 const AD_KEYS = ['ad_name', 'ad', 'anuncio'];
@@ -57,7 +62,9 @@ const CORE_ALIASES = [
   ...PHONE_KEYS,
   ...EMAIL_KEYS,
   ...ID_KEYS,
+  ...FALLBACK_ID_KEYS,
   ...TIME_KEYS,
+  ...FALLBACK_TIME_KEYS,
 ];
 
 function normalizeHeader(value: string): string {
@@ -203,8 +210,11 @@ export function parseSheetCsv(text: string): ParsedSheetCsv {
     }
 
     rows.push({
-      externalId: pick(raw, ID_KEYS) ?? fingerprint(raw),
-      createdTime: pick(raw, TIME_KEYS),
+      externalId:
+        pick(raw, ID_KEYS) ?? pick(raw, FALLBACK_ID_KEYS) ?? fingerprint(raw),
+      createdTime: normalizeLeadTimestamp(
+        pick(raw, TIME_KEYS) ?? pick(raw, FALLBACK_TIME_KEYS),
+      ),
       name,
       phone,
       email,
@@ -217,6 +227,40 @@ export function parseSheetCsv(text: string): ParsedSheetCsv {
   }
 
   return { headers, rows };
+}
+
+/**
+ * TikTok writes lead timestamps as Unix epoch seconds (e.g. "1796933637").
+ * Postgres rejects those for timestamptz columns, so convert epoch
+ * seconds (10 digits) or milliseconds (13 digits) to ISO 8601.
+ * Anything else (ISO dates, Meta's "2026-10-26T17:50:24+00:00") is kept as is.
+ */
+export function normalizeLeadTimestamp(value: string | null): string | null {
+  if (!value) return value;
+  const v = value.trim();
+  if (!/^\d{10}$|^\d{13}$/.test(v)) return value;
+  const n = Number(v);
+  const ms = v.length === 10 ? n * 1000 : n;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toISOString();
+}
+
+/** Value for a timestamptz column: ISO for epoch values, the original
+ * string when it is already a valid date (keeps Meta behavior), or now. */
+export function toTimestamptzOrNow(value: string | null): string {
+  if (value) {
+    const v = value.trim();
+    if (v) {
+      if (/^\d{10}$|^\d{13}$/.test(v)) {
+        const iso = normalizeLeadTimestamp(v);
+        if (iso && iso !== v) return iso;
+      } else if (!Number.isNaN(new Date(v).getTime())) {
+        return value;
+      }
+    }
+  }
+  return new Date().toISOString();
 }
 
 export function normalizeLeadPhone(raw: string, countryCode: string): string {
