@@ -20,6 +20,7 @@ function serialize(row: Record<string, unknown>) {
     assign_round_robin: row.assign_round_robin,
     default_country_code: row.default_country_code,
     tag_name: row.tag_name,
+    lead_source: row.lead_source,
     last_synced_at: row.last_synced_at,
     last_error: row.last_error,
     last_imported_count: row.last_imported_count,
@@ -63,6 +64,7 @@ export async function POST(request: Request) {
       assign_round_robin?: unknown;
       default_country_code?: unknown;
       tag_name?: unknown;
+      lead_source?: unknown;
     } | null;
 
     const parsed = parseSheetUrl(typeof body?.url === 'string' ? body.url : '');
@@ -85,6 +87,11 @@ export async function POST(request: Request) {
       typeof body?.tag_name === 'string' && body.tag_name.trim()
         ? body.tag_name.trim().slice(0, 80)
         : null;
+    const leadSource =
+      typeof body?.lead_source === 'string' &&
+      ['meta', 'tiktok', 'other'].includes(body.lead_source)
+        ? (body.lead_source as 'meta' | 'tiktok' | 'other')
+        : 'meta';
 
     const { data, error } = await ctx.supabase
       .from('google_sheet_sources')
@@ -98,6 +105,7 @@ export async function POST(request: Request) {
         assign_round_robin: body?.assign_round_robin !== false,
         default_country_code: country,
         tag_name: tagName,
+        lead_source: leadSource,
         enabled: true,
       })
       .select('*')

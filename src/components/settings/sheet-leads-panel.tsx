@@ -30,6 +30,7 @@ interface SheetSource {
   assign_round_robin: boolean;
   default_country_code: string;
   tag_name: string | null;
+  lead_source: 'meta' | 'tiktok' | 'other';
   last_synced_at: string | null;
   last_error: string | null;
   last_imported_count: number;
@@ -60,6 +61,7 @@ export function SheetLeadsPanel() {
   const [tagName, setTagName] = useState('');
   const [country, setCountry] = useState('51');
   const [assign, setAssign] = useState(true);
+  const [leadSource, setLeadSource] = useState<'meta' | 'tiktok' | 'other'>('meta');
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [saving, setSaving] = useState(false);
@@ -117,6 +119,7 @@ export function SheetLeadsPanel() {
         tag_name: tagName,
         default_country_code: country,
         assign_round_robin: assign,
+        lead_source: leadSource,
       }),
     });
     const json = await res.json().catch(() => ({}));
@@ -128,6 +131,7 @@ export function SheetLeadsPanel() {
     setUrl('');
     setName('');
     setTagName('');
+    setLeadSource('meta');
     setPreview(null);
     toast.success(t('saved'));
     await load();
@@ -344,16 +348,30 @@ export function SheetLeadsPanel() {
                 />
                 <p className="text-xs text-muted-foreground">{t('countryHint')}</p>
               </div>
-              <label className="flex items-center gap-2 self-end text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  className="size-4 rounded border-border"
-                  checked={assign}
-                  onChange={(e) => setAssign(e.target.checked)}
-                />
-                {t('assignLabel')}
-              </label>
+              <div className="space-y-1.5">
+                <Label htmlFor="sheet-source">{t('sourceLabel')}</Label>
+                <select
+                  id="sheet-source"
+                  value={leadSource}
+                  onChange={(e) => setLeadSource(e.target.value as 'meta' | 'tiktok' | 'other')}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <option value="meta">{t('sourceMeta')}</option>
+                  <option value="tiktok">{t('sourceTikTok')}</option>
+                  <option value="other">{t('sourceOther')}</option>
+                </select>
+                <p className="text-xs text-muted-foreground">{t('sourceHint')}</p>
+              </div>
             </div>
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                className="size-4 rounded border-border"
+                checked={assign}
+                onChange={(e) => setAssign(e.target.checked)}
+              />
+              {t('assignLabel')}
+            </label>
 
             {preview ? (
               <p className="text-xs text-muted-foreground">
