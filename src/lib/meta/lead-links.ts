@@ -100,10 +100,12 @@ export async function backfillMetaLeads(
   db: SupabaseClient,
   accountId: string,
 ): Promise<{ linked: number; enqueued: number }> {
+  // Only backfill Meta leads (google_sheet_sources.lead_source = 'meta')
   const { data: imports, error } = await db
     .from('google_sheet_lead_imports')
-    .select('external_id, contact_id')
+    .select('external_id, contact_id, source:google_sheet_sources!inner(lead_source)')
     .eq('account_id', accountId)
+    .eq('source.lead_source', 'meta')
     .not('contact_id', 'is', null)
     .limit(5000);
   if (error) {

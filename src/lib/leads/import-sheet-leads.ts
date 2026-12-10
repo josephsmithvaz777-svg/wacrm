@@ -38,6 +38,7 @@ export interface SheetSourceRow {
   assign_round_robin: boolean;
   default_country_code: string;
   tag_name: string | null;
+  lead_source: 'meta' | 'tiktok' | 'other';
   last_synced_at: string | null;
   last_error: string | null;
   last_imported_count: number;
@@ -249,11 +250,15 @@ async function importOneRow(
 
   await addLeadNote(db, source, contactId, auditUserId, row);
   await applyLeadTags(db, source, contactId, auditUserId, row);
-  await rememberMetaLead(db, {
-    accountId: source.account_id,
-    contactId,
-    externalId: row.externalId,
-  });
+  
+  // Only create meta_lead_links for Meta sources
+  if (source.lead_source === 'meta') {
+    await rememberMetaLead(db, {
+      accountId: source.account_id,
+      contactId,
+      externalId: row.externalId,
+    });
+  }
 
   const conversationId = await findOrCreateConversation(
     db,
@@ -350,7 +355,7 @@ async function addLeadNote(
     contact_id: contactId,
     account_id: source.account_id,
     user_id: userId,
-    note_text: formatLeadNote(row),
+    note_text: formatLeadNote(row, source.lead_source),
   });
   if (error) {
     console.warn('[sheet-leads] note insert failed:', error);

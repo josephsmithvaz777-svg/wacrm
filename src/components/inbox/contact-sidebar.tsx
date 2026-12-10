@@ -98,6 +98,7 @@ export function ContactSidebar({
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [updatingStageId, setUpdatingStageId] = useState<string | null>(null);
   const [hasMetaLead, setHasMetaLead] = useState(false);
+  const [hasTikTokLead, setHasTikTokLead] = useState(false);
 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -117,7 +118,7 @@ export function ContactSidebar({
 
     const supabase = createClient();
 
-    const [dealsRes, notesRes, tagsRes, allTagsRes, pipelinesRes, stagesRes, metaLeadRes] =
+    const [dealsRes, notesRes, tagsRes, allTagsRes, pipelinesRes, stagesRes, metaLeadRes, tiktokLeadRes] =
       await Promise.all([
         supabase
           .from("deals")
@@ -145,6 +146,13 @@ export function ContactSidebar({
           .eq("contact_id", contact.id)
           .eq("account_id", accountId)
           .limit(1) : Promise.resolve({ data: null, error: null }),
+        accountId ? supabase
+          .from("contact_notes")
+          .select("id")
+          .eq("contact_id", contact.id)
+          .eq("account_id", accountId)
+          .ilike("note_text", "%ID TikTok:%")
+          .limit(1) : Promise.resolve({ data: null, error: null }),
       ]);
 
     if (dealsRes.data) setDeals(dealsRes.data as Deal[]);
@@ -168,6 +176,7 @@ export function ContactSidebar({
       setStagesByPipeline(byPipeline);
     }
     setHasMetaLead((metaLeadRes.data?.length ?? 0) > 0);
+    setHasTikTokLead((tiktokLeadRes.data?.length ?? 0) > 0);
   }, [contact, accountId]);
 
   useEffect(() => {
@@ -631,10 +640,19 @@ export function ContactSidebar({
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
                 </div>
-                {hasMetaLead && (
-                  <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-                    Meta Lead
-                  </span>
+                {(hasMetaLead || hasTikTokLead) && (
+                  <div className="flex items-center gap-1">
+                    {hasMetaLead && (
+                      <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+                        Meta Lead
+                      </span>
+                    )}
+                    {hasTikTokLead && (
+                      <span className="inline-flex items-center rounded-full bg-pink-50 px-2 py-0.5 text-[10px] font-medium text-pink-700 dark:bg-pink-950 dark:text-pink-300">
+                        TikTok Lead
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
             )}

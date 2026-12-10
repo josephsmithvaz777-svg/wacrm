@@ -43,10 +43,11 @@ const PHONE_KEYS = [
   'phone',
   'número',
   'numero',
+  'numero_de_telefono',
 ];
 const EMAIL_KEYS = ['email', 'e-mail', 'correo', 'correo_electronico', 'correo_electrónico'];
 const ID_KEYS = ['id', 'lead_id', 'leadid'];
-const TIME_KEYS = ['created_time', 'created time', 'fecha', 'created_at'];
+const TIME_KEYS = ['created_time', 'created time', 'fecha', 'created_at', 'created at'];
 const FORM_KEYS = ['form_name', 'form', 'formulario'];
 const CAMPAIGN_KEYS = ['campaign_name', 'campaign', 'campaña', 'campana'];
 const AD_KEYS = ['ad_name', 'ad', 'anuncio'];
@@ -235,14 +236,18 @@ export function normalizeLeadPhone(raw: string, countryCode: string): string {
   return digits;
 }
 
-export function formatLeadNote(row: SheetLeadRow): string {
+export function formatLeadNote(
+  row: SheetLeadRow,
+  leadSource: 'meta' | 'tiktok' | 'other' = 'meta',
+): string {
   const lines: string[] = ['Lead de formulario (Google Sheets)'];
   if (row.formName) lines.push(`Formulario: ${row.formName}`);
   if (row.campaignName) lines.push(`Campaña: ${row.campaignName}`);
   if (row.adName) lines.push(`Anuncio: ${row.adName}`);
   if (row.createdTime) lines.push(`Fecha: ${row.createdTime}`);
   if (row.externalId && !row.externalId.startsWith('row:')) {
-    lines.push(`ID Meta: ${row.externalId}`);
+    const sourceLabel = leadSource === 'meta' ? 'Meta' : leadSource === 'tiktok' ? 'TikTok' : 'ID';
+    lines.push(`ID ${sourceLabel}: ${row.externalId}`);
   }
 
   const extraLabels: [string, string][] = Object.entries(row.extras)

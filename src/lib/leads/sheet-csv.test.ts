@@ -94,4 +94,61 @@ describe('formatLeadNote', () => {
     expect(note).toContain('country residence: Peru');
     expect(note).not.toContain('is_organic');
   });
+
+  it('shows "ID Meta:" for meta leads', () => {
+    const note = formatLeadNote(
+      {
+        externalId: '12500676705',
+        createdTime: null,
+        name: null,
+        phone: null,
+        email: null,
+        formName: null,
+        campaignName: null,
+        adName: null,
+        extras: {},
+        raw: {},
+      },
+      'meta',
+    );
+    expect(note).toContain('ID Meta: 12500676705');
+  });
+
+  it('shows "ID TikTok:" for tiktok leads', () => {
+    const note = formatLeadNote(
+      {
+        externalId: '1234567890123456',
+        createdTime: null,
+        name: null,
+        phone: null,
+        email: null,
+        formName: null,
+        campaignName: null,
+        adName: null,
+        extras: {},
+        raw: {},
+      },
+      'tiktok',
+    );
+    expect(note).toContain('ID TikTok: 1234567890123456');
+  });
+
+  it('shows "ID:" for other leads', () => {
+    const note = formatLeadNote(
+      {
+        externalId: '999888777',
+        createdTime: null,
+        name: null,
+        phone: null,
+        email: null,
+        formName: null,
+        campaignName: null,
+        adName: null,
+        extras: {},
+        raw: {},
+      },
+      'other',
+    );
+    expect(note).toContain('ID: 999888777');
+  });
 });

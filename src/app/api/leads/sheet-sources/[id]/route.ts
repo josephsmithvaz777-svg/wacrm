@@ -19,6 +19,7 @@ function serialize(row: Record<string, unknown>) {
     assign_round_robin: row.assign_round_robin,
     default_country_code: row.default_country_code,
     tag_name: row.tag_name,
+    lead_source: row.lead_source,
     last_synced_at: row.last_synced_at,
     last_error: row.last_error,
     last_imported_count: row.last_imported_count,
@@ -64,6 +65,12 @@ export async function PATCH(
     }
     if (typeof body.tag_name === 'string') {
       patch.tag_name = body.tag_name.trim().slice(0, 80) || null;
+    }
+    if (
+      typeof body.lead_source === 'string' &&
+      ['meta', 'tiktok', 'other'].includes(body.lead_source)
+    ) {
+      patch.lead_source = body.lead_source;
     }
     if (typeof body.url === 'string') {
       const parsed = parseSheetUrl(body.url);
