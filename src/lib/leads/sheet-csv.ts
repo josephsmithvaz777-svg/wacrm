@@ -246,8 +246,8 @@ export function formatLeadNote(
   if (row.adName) lines.push(`Anuncio: ${row.adName}`);
   if (row.createdTime) lines.push(`Fecha: ${row.createdTime}`);
   if (row.externalId && !row.externalId.startsWith('row:')) {
-    const sourceLabel = leadSource === 'meta' ? 'Meta' : leadSource === 'tiktok' ? 'TikTok' : 'ID';
-    lines.push(`ID ${sourceLabel}: ${row.externalId}`);
+    const sourceLabel = leadSource === 'meta' ? 'Meta' : leadSource === 'tiktok' ? 'TikTok' : null;
+    lines.push(sourceLabel ? `ID ${sourceLabel}: ${row.externalId}` : `ID: ${row.externalId}`);
   }
 
   const extraLabels: [string, string][] = Object.entries(row.extras)
