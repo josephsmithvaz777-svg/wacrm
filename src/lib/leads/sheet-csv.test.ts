@@ -4,6 +4,7 @@ import {
   normalizeLeadPhone,
   parseCsvDocument,
   parseSheetCsv,
+  toTimestamptzOrNow,
 } from './sheet-csv';
 
 const META_CSV = `id,created_time,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,form_name,is_organic,platform,country_residence,interest,property_type,monthly_income,email,phone_number,full_name,lead_status
@@ -150,5 +151,53 @@ describe('formatLeadNote', () => {
       'other',
     );
     expect(note).toContain('ID: 999888777');
+  });
+});
+
+describe('TikTok native Google Sheets rows', () => {
+  const TIKTOK_CSV = [
+    'lead_id,created_time,full_name,phone_number,email,form_name,campaign_name,ad_name,TikTok Lead ID,TikTok Lead Status,Lead creation time,Lead update time',
+    ',1796933637,Jane Doe,8001000000,,,test lead: dummy data for campaign name,test lead: dummy data for ad name,7717771060229292308,,1796933637,',
+  ].join('\n');
+
+  it('uses "TikTok Lead ID" when lead_id is empty', () => {
+    const row = parseSheetCsv(TIKTOK_CSV).rows[0];
+    expect(row.externalId).toBe('7717771060229292308');
+    expect(row.name).toBe('Jane Doe');
+    expect(row.phone).toBe('8001000000');
+  });
+
+  it('prefers lead_id when it has a value', () => {
+    const csv = 'lead_id,TikTok Lead ID,full_name\nL1,T1,Ana';
+    expect(parseSheetCsv(csv).rows[0].externalId).toBe('L1');
+  });
+
+  it('converts epoch seconds to ISO', () => {
+    expect(parseSheetCsv(TIKTOK_CSV).rows[0].createdTime).toBe(
+      '2026-12-10T20:13:57.000Z',
+    );
+  });
+
+  it('uses "Lead creation time" when created_time is empty and converts epoch ms', () => {
+    const csv = 'created_time,Lead creation time,full_name\n,1796933637000,Ana';
+    expect(parseSheetCsv(csv).rows[0].createdTime).toBe(
+      '2026-12-10T20:13:57.000Z',
+    );
+  });
+
+  it('keeps ISO dates untouched', () => {
+    const csv = 'created_time,full_name\n2026-10-26T17:50:24+00:00,Ana';
+    expect(parseSheetCsv(csv).rows[0].createdTime).toBe(
+      '2026-10-26T17:50:24+00:00',
+    );
+    expect(toTimestamptzOrNow('2026-10-26T17:50:24+00:00')).toBe(
+      '2026-10-26T17:50:24+00:00',
+    );
+  });
+
+  it('falls back to now for unparseable timestamps', () => {
+    const before = Date.now();
+    const v = new Date(toTimestamptzOrNow('not a date')).getTime();
+    expect(v).toBeGreaterThanOrEqual(before - 1000);
   });
 });

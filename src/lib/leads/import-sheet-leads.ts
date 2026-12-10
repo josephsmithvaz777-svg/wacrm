@@ -20,6 +20,7 @@ import {
   formatLeadNote,
   normalizeLeadPhone,
   parseSheetCsv,
+  toTimestamptzOrNow,
   type SheetLeadRow,
 } from './sheet-csv';
 
@@ -273,7 +274,7 @@ async function importOneRow(
         last_message_text: row.formName
           ? `Formulario: ${row.formName}`
           : 'Lead de formulario',
-        last_message_at: row.createdTime || new Date().toISOString(),
+        last_message_at: toTimestamptzOrNow(row.createdTime),
         updated_at: new Date().toISOString(),
       })
       .eq('id', conversationId)
