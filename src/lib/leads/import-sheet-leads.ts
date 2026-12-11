@@ -17,6 +17,11 @@ import { isValidE164 } from '@/lib/whatsapp/phone-utils';
 
 import { fetchSheetCsv, SheetFetchError } from './fetch-sheet';
 import {
+  assignPendingSheetLeads,
+  assignSheetLeadRoundRobin,
+  shouldRoundRobinSheetLead,
+} from './sheet-round-robin';
+import {
   formatLeadNote,
   normalizeLeadPhone,
   parseSheetCsv,
@@ -129,6 +134,8 @@ async function syncSheetSource(
     const csv = await fetchSheetCsv(source.spreadsheet_id, source.sheet_gid);
     const parsed = parseSheetCsv(csv);
     const result = await importParsedRows(db, source, parsed.rows);
+    // TikTok / other leads imported before round-robin on import existed.
+    result.assigned += await assignPendingSheetLeads(db, source);
     await flushMetaCrmEvents(db);
     await db
       .from('google_sheet_sources')
@@ -295,6 +302,21 @@ async function importOneRow(
       .maybeSingle();
     assignedTo =
       (existing?.assigned_agent_id as string | null | undefined) ?? null;
+  }
+
+  // TikTok and "other" leads do not send a WhatsApp message that would
+  // trigger round-robin, so assign them here when the source asks for it.
+  // Meta sources are left untouched.
+  if (conversationId && shouldRoundRobinSheetLead(source)) {
+    const picked = await assignSheetLeadRoundRobin(db, {
+      accountId: source.account_id,
+      contactId,
+      conversationId,
+      messageText: row.formName
+        ? `Formulario: ${row.formName}`
+        : 'Lead de formulario',
+    });
+    if (picked) assignedTo = picked;
   }
 
   await ensureInboundLeadInFunnel(db, {
