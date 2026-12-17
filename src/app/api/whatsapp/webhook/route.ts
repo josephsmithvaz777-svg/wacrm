@@ -12,6 +12,7 @@ import { reopenClosedConversation } from '@/lib/conversations/reopen'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { extractMetaReferral } from '@/lib/whatsapp/ad-context'
 import { persistAdCreativeSafe } from '@/lib/whatsapp/waha-media'
+import { alertAssignedAdvisor } from '@/lib/automations/advisor-alert'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { stopWarmingOnInboundReply } from '@/lib/automations/warming'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
@@ -954,6 +955,18 @@ async function processMessage(
       contactId: contactRecord.id,
       configOwnerUserId,
     })
+  }
+
+  // Same rule as WAHA: only a message that arrived with the bot
+  // already paused. The in-memory flag is from before this request.
+  if (conversation.ai_autoreply_disabled === true && inboundText.trim()) {
+    await alertAssignedAdvisor(supabaseAdmin(), {
+      accountId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      messageText: inboundText,
+      reason: 'customer_phone',
+    }).catch((err) => console.error('[webhook] advisor phone alert failed:', err))
   }
 
   // message.received webhook (public API). Awaited — not fire-and-forget

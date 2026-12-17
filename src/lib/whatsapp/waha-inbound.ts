@@ -26,6 +26,7 @@ import {
   resolveWahaMeId,
   type WahaClientOptions,
 } from '@/lib/whatsapp/waha-api';
+import { alertAssignedAdvisor } from '@/lib/automations/advisor-alert';
 import { runAutomationsForTrigger } from '@/lib/automations/engine';
 import { stopWarmingOnInboundReply } from '@/lib/automations/warming';
 import { dispatchInboundToFlows } from '@/lib/flows/engine';
@@ -426,6 +427,8 @@ export async function processWahaEvent(
       unread_count?: number;
       assigned_agent_id?: string | null;
       status?: string;
+      /** Loaded with the row. Not updated in memory when this request hands off. */
+      ai_autoreply_disabled?: boolean;
     };
     created: boolean;
   } | null = null;
@@ -819,6 +822,26 @@ export async function processWahaEvent(
         contactId: contactOutcome.contact.id,
         configOwnerUserId: config.user_id,
       });
+    }
+
+    // In-memory flag from before this request. A handoff in the AI
+    // call above flips the row, but must not also treat the ad tap
+    // as a later "here is my other number" message.
+    if (
+      convResult.conversation.ai_autoreply_disabled === true &&
+      inboundText.trim()
+    ) {
+      try {
+        await alertAssignedAdvisor(admin(), {
+          accountId: config.account_id,
+          contactId: contactOutcome.contact.id,
+          conversationId: convResult.conversation.id,
+          messageText: inboundText,
+          reason: 'customer_phone',
+        });
+      } catch (err) {
+        console.error('[waha-inbound] advisor phone alert failed:', err);
+      }
     }
 
     await dispatchWebhookEvent(admin(), config.account_id, 'message.received', {

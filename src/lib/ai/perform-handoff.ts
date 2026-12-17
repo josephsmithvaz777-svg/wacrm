@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { claimRoundRobinAssignment } from '@/lib/assignments/round-robin'
+import { alertAssignedAdvisor } from '@/lib/automations/advisor-alert'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 
 export interface AiHandoffResult {
@@ -76,18 +77,35 @@ export async function performAiHandoff(
     // claimRoundRobinAssignment already wrote assigned_agent_id.
   }
 
-  const notifyId = newlyAssigned ? agentId : null
-  if (notifyId) {
+  // New assignment still runs conversation_assigned automations
+  // (tags, the manual-assign alert). A lead that already had an
+  // advisor — round-robin on an earlier message, or a sheet owner —
+  // never took that path, so the handoff itself has to WhatsApp them.
+  if (newlyAssigned && agentId) {
     await runAutomationsForTrigger({
       accountId: args.accountId,
       triggerType: 'conversation_assigned',
       contactId: args.contactId,
       context: {
         conversation_id: args.conversationId,
-        agent_id: notifyId,
+        agent_id: agentId,
         message_text: args.messageText,
       },
     })
+  }
+
+  if (agentId) {
+    try {
+      await alertAssignedAdvisor(db, {
+        accountId: args.accountId,
+        contactId: args.contactId,
+        conversationId: args.conversationId,
+        messageText: args.messageText,
+        reason: 'handoff',
+      })
+    } catch (err) {
+      console.error('[ai handoff] advisor alert failed:', err)
+    }
   }
 
   return { claimed: true, agentId }
